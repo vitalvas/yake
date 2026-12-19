@@ -35,7 +35,7 @@ func GetGolangWorkflow() Workflow {
 						},
 						{
 							Name: "golangci-lint",
-							Uses: "golangci/golangci-lint-action@v9",
+							Uses: "golangci/golangci-lint-action@v10.0.0",
 							With: map[string]string{"args": "--timeout=5m --output.text.path=lint-report.txt"},
 						},
 						{

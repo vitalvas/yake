@@ -48,7 +48,7 @@ func TestGetGolangWorkflow(t *testing.T) {
 		assert.Equal(t, "actions/setup-go@v7", job.Steps[1].Uses)
 		assert.Equal(t, "go.mod", job.Steps[1].With["go-version-file"])
 		assert.Equal(t, "golangci-lint", job.Steps[2].Name)
-		assert.Equal(t, "golangci/golangci-lint-action@v9", job.Steps[2].Uses)
+		assert.Equal(t, "golangci/golangci-lint-action@v10.0.0", job.Steps[2].Uses)
 		assert.Equal(t, "--timeout=5m --output.text.path=lint-report.txt", job.Steps[2].With["args"])
 		assert.Equal(t, "golangci-lint output", job.Steps[3].Name)
 		assert.Equal(t, "always()", job.Steps[3].If)
