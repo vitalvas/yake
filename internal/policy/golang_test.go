@@ -156,6 +156,23 @@ func Test_checkEntryPoints(t *testing.T) {
 		assert.Contains(t, err.Error(), "package main only allowed in main.go")
 	})
 
+	t.Run("rejects package main in a test file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+
+		require.NoError(t, os.WriteFile("main.go", []byte("package main\n\nfunc main() {}\n"), 0644))
+		require.NoError(t, os.WriteFile("main_test.go", []byte("package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n"), 0644))
+
+		err := checkEntryPoints(config.DefaultMaxMainLines)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "main_test.go")
+		assert.Contains(t, err.Error(), "package main only allowed in main.go")
+	})
+
 	t.Run("rejects package main in cmd non-main.go file", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		originalDir, _ := os.Getwd()
@@ -184,21 +201,6 @@ func Test_checkEntryPoints(t *testing.T) {
 		require.NoError(t, os.MkdirAll("internal/pkg", 0755))
 		require.NoError(t, os.WriteFile("main.go", []byte("package main\n\nfunc main() {}\n"), 0644))
 		require.NoError(t, os.WriteFile("internal/pkg/lib.go", []byte("package pkg\n\nvar x = 1\n"), 0644))
-
-		err := checkEntryPoints(config.DefaultMaxMainLines)
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("allows test file with package main", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		originalDir, _ := os.Getwd()
-		defer os.Chdir(originalDir)
-
-		os.Chdir(tmpDir)
-
-		require.NoError(t, os.WriteFile("main.go", []byte("package main\n\nfunc main() {}\n"), 0644))
-		require.NoError(t, os.WriteFile("main_test.go", []byte("package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n"), 0644))
 
 		err := checkEntryPoints(config.DefaultMaxMainLines)
 

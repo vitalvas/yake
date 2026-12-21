@@ -384,7 +384,7 @@ func findNonMainEntryPoints() []string {
 			return nil
 		}
 
-		if info.Name() == "main.go" || strings.HasSuffix(info.Name(), "_test.go") {
+		if info.Name() == "main.go" {
 			return nil
 		}
 
