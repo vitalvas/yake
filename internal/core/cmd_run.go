@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -71,7 +72,17 @@ func runLocalValidators() error {
 		cancel()
 
 		if err != nil {
-			return fmt.Errorf("validator %s failed: %w\nstdout:\n%s\nstderr:\n%s", path, err, stdout.String(), stderr.String())
+			msg := fmt.Sprintf("validator %s failed: %v", path, err)
+
+			if out := strings.TrimSpace(stdout.String()); out != "" {
+				msg = fmt.Sprintf("%s\nstdout:\n%s", msg, out)
+			}
+
+			if errOut := strings.TrimSpace(stderr.String()); errOut != "" {
+				msg = fmt.Sprintf("%s\nstderr:\n%s", msg, errOut)
+			}
+
+			return fmt.Errorf("%s", msg)
 		}
 	}
 

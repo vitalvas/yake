@@ -93,6 +93,29 @@ func Test_runLocalValidators(t *testing.T) {
 		assert.Contains(t, err.Error(), "err-text")
 	})
 
+	t.Run("omits empty stdout and stderr sections", func(t *testing.T) {
+		setup(t)
+		writeValidator(t, "silent.sh", "#!/bin/sh\nexit 1\n", 0755)
+
+		err := runLocalValidators()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "silent.sh")
+		assert.Contains(t, err.Error(), "exit status 1")
+		assert.NotContains(t, err.Error(), "stdout:")
+		assert.NotContains(t, err.Error(), "stderr:")
+	})
+
+	t.Run("omits only the empty stream", func(t *testing.T) {
+		setup(t)
+		writeValidator(t, "erronly.sh", "#!/bin/sh\necho err-text >&2\nexit 1\n", 0755)
+
+		err := runLocalValidators()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "stderr:")
+		assert.Contains(t, err.Error(), "err-text")
+		assert.NotContains(t, err.Error(), "stdout:")
+	})
+
 	t.Run("skips non-executable files and directories", func(t *testing.T) {
 		setup(t)
 		writeValidator(t, "README.md", "#!/bin/sh\nexit 1\n", 0644)
