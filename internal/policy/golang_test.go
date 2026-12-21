@@ -5030,6 +5030,15 @@ func Test_resolveMaxSingleLineFields(t *testing.T) {
 	assert.Equal(t, 3, resolveMaxSingleLineFields(&config.CompositeLiteralPolicy{MaxSingleLineFields: intPtr(3)}))
 }
 
+func Test_resolveCommentRatio(t *testing.T) {
+	assert.Equal(t, config.DefaultMaxCommentRatio, resolveMaxCommentRatio(nil))
+	assert.Equal(t, config.DefaultMinCommentRatioLines, resolveMinCommentRatioLines(nil))
+
+	p := &config.CommentRatioPolicy{MaxRatio: float64Ptr(40.0), MinLines: intPtr(20)}
+	assert.Equal(t, 40.0, resolveMaxCommentRatio(p))
+	assert.Equal(t, 20, resolveMinCommentRatioLines(p))
+}
+
 func Test_resolveMaxTestDuration(t *testing.T) {
 	assert.Equal(t, config.DefaultMaxTestDuration, resolveMaxTestDuration(nil))
 	assert.Equal(t, config.DefaultMaxTestDuration, resolveMaxTestDuration(&config.TestDurationPolicy{MaxDuration: stringPtr("bad")}))
@@ -5405,5 +5414,241 @@ func Fuzz_redundantConversions(f *testing.F) {
 		pkg := &packages.Package{Fset: fset, Syntax: []*ast.File{file}, TypesInfo: info}
 
 		_ = redundantConversions(pkg)
+	})
+}
+
+const overCommentedFile = `package store
+
+import "strings"
+
+// Separator delimits the segments of a storage key. Entity prefixes and
+// their identifiers are joined with it, matching the slash-delimited schema in
+// the design document. Identifiers that become key segments must not contain
+// it, or prefix scans would mis-split the key.
+const Separator = "/"
+
+// Key joins segments into a single storage key with the slash separator. The
+// first segment is the entity prefix (for example "doc" or "lock"); the rest
+// are the identifying components in schema order.
+func Key(segments ...string) []byte {
+	return []byte(strings.Join(segments, Separator))
+}
+
+// SplitKey reverses Key, returning the ordered segments of a stored key.
+func SplitKey(key []byte) []string {
+	return strings.Split(string(key), Separator)
+}
+`
+
+const skipDirectiveOverCommentedFile = `//yake:skip-test
+package store
+
+import "strings"
+
+// Separator delimits the segments of a storage key. Entity prefixes and
+// their identifiers are joined with it, matching the slash-delimited schema in
+// the design document. Identifiers that become key segments must not contain
+// it, or prefix scans would mis-split the key.
+const Separator = "/"
+
+// Key joins segments into a single storage key with the slash separator. The
+// first segment is the entity prefix (for example "doc" or "lock"); the rest
+// are the identifying components in schema order.
+func Key(segments ...string) []byte {
+	return []byte(strings.Join(segments, Separator))
+}
+
+// SplitKey reverses Key, returning the ordered segments of a stored key.
+func SplitKey(key []byte) []string {
+	return strings.Split(string(key), Separator)
+}
+`
+
+const wellBalancedFile = `package store
+
+import "strings"
+
+const Separator = "/"
+
+// Key joins segments into a single storage key.
+func Key(segments ...string) []byte {
+	return []byte(strings.Join(segments, Separator))
+}
+
+func SplitKey(key []byte) []string {
+	return strings.Split(string(key), Separator)
+}
+
+func Join(a, b string) string {
+	return strings.Join([]string{a, b}, Separator)
+}
+`
+
+func Test_checkCommentRatio(t *testing.T) {
+	t.Run("flags file with too many comments", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("store.go", []byte(overCommentedFile), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "store.go")
+	})
+
+	t.Run("allows well-balanced file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("store.go", []byte(wellBalancedFile), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("exempts doc.go", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("doc.go", []byte(overCommentedFile), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("exempts test files", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("store_test.go", []byte(overCommentedFile), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("skips files below minimum line count", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("tiny.go", []byte("package store\n\n// a single documented constant\nconst A = 1\n"), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("honors the skip directive", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("store.go", []byte(skipDirectiveOverCommentedFile), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("counts inline comment lines as code", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+
+		src := `package store
+
+func A() int { return 1 } // one
+func B() int { return 2 } // two
+func C() int { return 3 } // three
+func D() int { return 4 } // four
+func E() int { return 5 } // five
+func F() int { return 6 } // six
+func G() int { return 7 } // seven
+func H() int { return 8 } // eight
+`
+
+		require.NoError(t, os.WriteFile("store.go", []byte(src), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("flags package doc comment above package clause", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+
+		src := `// Package config loads configuration from flags and an optional file only.
+// Environment-variable configuration is intentionally not supported.
+package config
+
+func A() int { return 1 }
+`
+
+		require.NoError(t, os.WriteFile("store.go", []byte(src), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "package doc comment must live in doc.go")
+	})
+
+	t.Run("allows package doc comment in doc.go", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+
+		src := `// Package config loads configuration from flags and an optional file only.
+// Environment-variable configuration is intentionally not supported.
+package config
+`
+
+		require.NoError(t, os.WriteFile("doc.go", []byte(src), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("allows detached header comment above package", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		originalDir, _ := os.Getwd()
+		defer os.Chdir(originalDir)
+
+		os.Chdir(tmpDir)
+
+		src := `//go:build linux
+
+package store
+
+func A() int { return 1 }
+`
+
+		require.NoError(t, os.WriteFile("store.go", []byte(src), 0644))
+
+		err := checkCommentRatio(config.DefaultMaxCommentRatio, config.DefaultMinCommentRatioLines)
+
+		assert.NoError(t, err)
 	})
 }

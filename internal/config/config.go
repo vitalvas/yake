@@ -21,6 +21,8 @@ const (
 	DefaultMaxTestDuration       = 10 * time.Second
 	DefaultPackageNamingPattern  = `^[0-9a-z]{3,32}$`
 	DefaultMaxSingleLineFields   = 5
+	DefaultMaxCommentRatio       = 30.0
+	DefaultMinCommentRatioLines  = 10
 )
 
 type Config struct {
@@ -50,6 +52,7 @@ type PolicyConfig struct {
 	TestDuration           *TestDurationPolicy     `yaml:"test_duration"`
 	Coverage               *CoveragePolicy         `yaml:"coverage"`
 	RedundantConversion    *PolicyToggle           `yaml:"redundant_conversion"`
+	CommentRatio           *CommentRatioPolicy     `yaml:"comment_ratio"`
 }
 
 type RustPolicyConfig struct {
@@ -85,6 +88,12 @@ type FuncSignaturePolicy struct {
 type TestDurationPolicy struct {
 	Enabled     *bool   `yaml:"enable"`
 	MaxDuration *string `yaml:"max_duration"`
+}
+
+type CommentRatioPolicy struct {
+	Enabled  *bool    `yaml:"enable"`
+	MaxRatio *float64 `yaml:"max_ratio"`
+	MinLines *int     `yaml:"min_lines"`
 }
 
 type CoveragePolicy struct {

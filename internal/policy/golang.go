@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"go/types"
 	"log"
@@ -143,6 +144,12 @@ func golangPolicyChecks(cfg *config.Config) []golangPolicyCheck {
 			section: cfg.Policy.RedundantConversion,
 			run:     checkRedundantConversion,
 		},
+		{
+			section: cfg.Policy.CommentRatio,
+			run: func() error {
+				return checkCommentRatio(resolveMaxCommentRatio(cfg.Policy.CommentRatio), resolveMinCommentRatioLines(cfg.Policy.CommentRatio))
+			},
+		},
 	}
 }
 
@@ -177,6 +184,10 @@ func enabled(p any) bool {
 			flag = v.Enabled
 		}
 	case *config.CoveragePolicy:
+		if v != nil {
+			flag = v.Enabled
+		}
+	case *config.CommentRatioPolicy:
 		if v != nil {
 			flag = v.Enabled
 		}
@@ -268,6 +279,22 @@ func resolvePackageOverrides(p *config.CoveragePolicy) map[string]float64 {
 	}
 
 	return p.PackageOverrides
+}
+
+func resolveMaxCommentRatio(p *config.CommentRatioPolicy) float64 {
+	if p == nil || p.MaxRatio == nil {
+		return config.DefaultMaxCommentRatio
+	}
+
+	return *p.MaxRatio
+}
+
+func resolveMinCommentRatioLines(p *config.CommentRatioPolicy) int {
+	if p == nil || p.MinLines == nil {
+		return config.DefaultMinCommentRatioLines
+	}
+
+	return *p.MinLines
 }
 
 // skippedDirs are directory names the policy walkers never descend into:
@@ -983,6 +1010,153 @@ func countFields(fields *ast.FieldList) int {
 	}
 
 	return count
+}
+
+func checkCommentRatio(maxRatio float64, minLines int) error {
+	log.Println("Checking comment-to-code ratio...")
+
+	var violations []string
+
+	err := filepath.Walk(".", func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if info.IsDir() {
+			if skipPolicyDir(info.Name()) {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".pb.go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+
+		if info.Name() == "doc.go" {
+			return nil
+		}
+
+		violations = append(violations, findCommentViolations(path, maxRatio, minLines)...)
+
+		return nil
+	})
+
+	if err != nil {
+		return fmt.Errorf("failed to walk directory: %w", err)
+	}
+
+	if len(violations) > 0 {
+		return fmt.Errorf("comment violations:\n%s", strings.Join(violations, "\n"))
+	}
+
+	return nil
+}
+
+// findCommentViolations reports comment policy violations for a single file: a
+// package doc comment attached above the package clause (rejected in every file
+// except doc.go), and a comment-to-code ratio above maxRatio. Both are reported
+// when both apply. A file carrying the skip directive is exempt from both.
+func findCommentViolations(filePath string, maxRatio float64, minLines int) []string {
+	if hasSkipDirective(filePath) {
+		return nil
+	}
+
+	src, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil
+	}
+
+	var violations []string
+
+	if v := findPackageDocViolation(filePath, src); v != "" {
+		violations = append(violations, v)
+	}
+
+	if v := findCommentRatioViolation(filePath, src, maxRatio, minLines); v != "" {
+		violations = append(violations, v)
+	}
+
+	return violations
+}
+
+// findPackageDocViolation reports a violation when a package doc comment sits
+// directly above the package clause. doc.go is the designated home for the
+// package doc comment and is exempt.
+func findPackageDocViolation(filePath string, src []byte) string {
+	if filepath.Base(filePath) == "doc.go" {
+		return ""
+	}
+
+	fset := token.NewFileSet()
+
+	node, err := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.PackageClauseOnly)
+	if err != nil || node.Doc == nil {
+		return ""
+	}
+
+	return fmt.Sprintf("  - %s: package doc comment must live in doc.go", filePath)
+}
+
+// findCommentRatioViolation reports a violation when comment-only lines make up
+// more than maxRatio percent of the file's non-blank lines. Lines that carry
+// code (even with a trailing comment) count as code; lines spanned by a comment
+// with no code count as comment. Blank lines are ignored, and files with fewer
+// than minLines counted lines are skipped so trivial files do not trip the
+// threshold.
+func findCommentRatioViolation(filePath string, src []byte, maxRatio float64, minLines int) string {
+	fset := token.NewFileSet()
+	tf := fset.AddFile(filePath, fset.Base(), len(src))
+
+	var sc scanner.Scanner
+	sc.Init(tf, src, nil, scanner.ScanComments)
+
+	codeLines := make(map[int]bool)
+	commentLines := make(map[int]bool)
+
+	for {
+		pos, tok, lit := sc.Scan()
+		if tok == token.EOF {
+			break
+		}
+
+		start := tf.Line(pos)
+
+		if tok == token.COMMENT {
+			for i := range strings.Count(lit, "\n") + 1 {
+				commentLines[start+i] = true
+			}
+
+			continue
+		}
+
+		codeLines[start] = true
+	}
+
+	comments := 0
+
+	for line := range commentLines {
+		if !codeLines[line] {
+			comments++
+		}
+	}
+
+	code := len(codeLines)
+	total := code + comments
+
+	if total < minLines {
+		return ""
+	}
+
+	ratio := float64(comments) / float64(total) * 100
+
+	if ratio <= maxRatio {
+		return ""
+	}
+
+	return fmt.Sprintf("  - %s: %.0f%% comments (%d comment lines, %d code lines)",
+		filePath, ratio, comments, code)
 }
 
 func checkPackageNaming(pattern string) error {

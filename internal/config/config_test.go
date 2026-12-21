@@ -53,6 +53,9 @@ func TestLoad(t *testing.T) {
     enable: false
   redundant_conversion:
     enable: false
+  comment_ratio:
+    max_ratio: 25.0
+    min_lines: 15
 rust_policy:
   ascii_only:
     enable: false
@@ -80,6 +83,8 @@ tests:
 		assert.False(t, *cfg.Policy.ASCIIOnly.Enabled)
 		assert.False(t, *cfg.Policy.StringConcat.Enabled)
 		assert.False(t, *cfg.Policy.RedundantConversion.Enabled)
+		assert.Equal(t, 25.0, *cfg.Policy.CommentRatio.MaxRatio)
+		assert.Equal(t, 15, *cfg.Policy.CommentRatio.MinLines)
 		assert.False(t, *cfg.RustPolicy.ASCIIOnly.Enabled)
 		assert.False(t, *cfg.RustPolicy.NoTomlComment.Enabled)
 		assert.Equal(t, []string{"integration", "e2e"}, cfg.Tests.Tags)

@@ -71,7 +71,16 @@ policy:
     package_overrides:        # per-package minimum coverage (overrides min_coverage)
       internal/database: 50.0
       internal/cli: 40.0
+
+  comment_ratio:
+    enable: true              # default: true, excludes _test.go and doc.go
+    max_ratio: 30.0           # default: 30.0 (percent of comment vs code lines)
+    min_lines: 10             # default: 10, files below this are skipped
 ```
+
+The `comment_ratio` check also rejects a package doc comment placed directly
+above the `package` clause in any file other than `doc.go`, regardless of
+`max_ratio` or `min_lines`.
 
 ### Build tags
 
